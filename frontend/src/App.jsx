@@ -2,6 +2,8 @@ import { useState } from "react";
 import Map from "./components/Map";
 import ChatPanel from "./components/ChatPanel";
 import ExtractorPanel from "./components/ExtractorPanel";
+import LiveFeed from "./components/LiveFeed";
+import { extractionBatches } from "./data/liveFeed";
 
 const tabs = [
   { id: "chat", label: "Risk Assessment" },
@@ -16,7 +18,7 @@ export default function App() {
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,#e0f2fe_0%,#f8fafc_38%,#e2e8f0_100%)] text-slate-900">
       <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col lg:flex-row">
         <section className="relative min-h-[52vh] flex-1 overflow-hidden lg:min-h-screen">
-          <div className="absolute inset-x-5 top-5 z-[500] rounded-3xl border border-white/60 bg-white/80 p-4 shadow-panel backdrop-blur">
+          {/* <div className="absolute inset-x-5 top-5 z-[500] rounded-3xl border border-white/60 bg-white/80 p-4 shadow-panel backdrop-blur">
             <p className="font-display text-xl font-semibold tracking-tight text-slate-900">
               FloodSense HK
             </p>
@@ -24,7 +26,8 @@ export default function App() {
               Prototype flood intelligence workspace combining district risk overlays,
               AI scenario assessment, and structured event extraction.
             </p>
-          </div>
+          </div> */}
+          <LiveFeed batches={extractionBatches} />
           <Map eventPins={eventPins} />
         </section>
 
@@ -38,11 +41,10 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`rounded-2xl px-4 py-3 text-sm font-medium transition ${
-                      active
+                    className={`rounded-2xl px-4 py-3 text-sm font-medium transition ${active
                         ? "bg-sky-600 text-white shadow-lg shadow-sky-600/25"
                         : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                    }`}
+                      }`}
                   >
                     {item.label}
                   </button>
