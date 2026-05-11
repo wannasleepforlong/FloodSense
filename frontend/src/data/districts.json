@@ -1,0 +1,95 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Central and Western" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.118,22.304],[114.149,22.304],[114.149,22.274],[114.118,22.274],[114.118,22.304]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Wan Chai" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.149,22.304],[114.188,22.304],[114.188,22.269],[114.149,22.269],[114.149,22.304]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Eastern" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.188,22.308],[114.258,22.308],[114.258,22.259],[114.188,22.259],[114.188,22.308]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Southern" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.121,22.274],[114.24,22.274],[114.24,22.205],[114.121,22.205],[114.121,22.274]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Yau Tsim Mong" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.145,22.341],[114.185,22.341],[114.185,22.296],[114.145,22.296],[114.145,22.341]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Sham Shui Po" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.125,22.35],[114.164,22.35],[114.164,22.316],[114.125,22.316],[114.125,22.35]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Kowloon City" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.164,22.349],[114.213,22.349],[114.213,22.305],[114.164,22.305],[114.164,22.349]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Wong Tai Sin" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.183,22.375],[114.226,22.375],[114.226,22.332],[114.183,22.332],[114.183,22.375]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Kwun Tong" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.213,22.361],[114.257,22.361],[114.257,22.309],[114.213,22.309],[114.213,22.361]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Kwai Tsing" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.048,22.377],[114.131,22.377],[114.131,22.308],[114.048,22.308],[114.048,22.377]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Tsuen Wan" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.082,22.413],[114.164,22.413],[114.164,22.36],[114.082,22.36],[114.082,22.413]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Tuen Mun" },
+      "geometry": { "type": "Polygon", "coordinates": [[[113.916,22.427],[114.019,22.427],[114.019,22.32],[113.916,22.32],[113.916,22.427]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Yuen Long" },
+      "geometry": { "type": "Polygon", "coordinates": [[[113.957,22.53],[114.091,22.53],[114.091,22.392],[113.957,22.392],[113.957,22.53]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "North" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.09,22.56],[114.207,22.56],[114.207,22.443],[114.09,22.443],[114.09,22.56]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Tai Po" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.151,22.519],[114.258,22.519],[114.258,22.392],[114.151,22.392],[114.151,22.519]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Sha Tin" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.144,22.444],[114.247,22.444],[114.247,22.36],[114.144,22.36],[114.144,22.444]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Sai Kung" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.217,22.46],[114.378,22.46],[114.378,22.276],[114.217,22.276],[114.217,22.46]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ENAME": "Islands" },
+      "geometry": { "type": "Polygon", "coordinates": [[[113.833,22.36],[114.167,22.36],[114.167,22.154],[113.833,22.154],[113.833,22.36]]] }
+    }
+  ]
+}

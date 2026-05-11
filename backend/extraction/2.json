@@ -1,0 +1,65 @@
+[
+  {
+    "username": "cityupdates_hk",
+    "id": "ig_1002",
+    "verified": false,
+    "follower_count": 8421,
+    "following_count": 512,
+    "profile_location": "Kowloon",
+    "post_content": "Heavy rain causing traffic standstill around Wong Tai Sin Temple area."
+  },
+  {
+    "username": "weatherlivehk",
+    "id": "ig_1010",
+    "verified": true,
+    "follower_count": 141000,
+    "following_count": 67,
+    "profile_location": "Hong Kong",
+    "post_content": "Flash flooding reported across multiple streets in Wong Tai Sin tonight."
+  },
+  {
+    "username": "travelwithamy",
+    "id": "ig_1012",
+    "verified": true,
+    "follower_count": 52000,
+    "following_count": 180,
+    "profile_location": "Singapore",
+    "post_content": "Sunset views in Hong Kong are unreal this time of year."
+  },
+  {
+    "username": "hkstormtracker",
+    "id": "ig_1008",
+    "verified": true,
+    "follower_count": 76000,
+    "following_count": 95,
+    "profile_location": "Hong Kong",
+    "post_content": "Emergency crews spotted near Wong Tai Sin handling drainage overflow."
+  },
+  {
+    "username": "musicdaily",
+    "id": "ig_1018",
+    "verified": false,
+    "follower_count": 15400,
+    "following_count": 720,
+    "profile_location": "Hong Kong",
+    "post_content": "Anyone else obsessed with lo-fi playlists while studying?"
+  },
+  {
+    "username": "citizenreporthk",
+    "id": "ig_1009",
+    "verified": false,
+    "follower_count": 9100,
+    "following_count": 622,
+    "profile_location": "Kowloon",
+    "post_content": "Basement parking area flooded in Wong Tai Sin residential block."
+  },
+  {
+    "username": "gymgrinddaily",
+    "id": "ig_1013",
+    "verified": false,
+    "follower_count": 8700,
+    "following_count": 1100,
+    "profile_location": "Hong Kong",
+    "post_content": "Leg day completed. Feeling exhausted but worth it."
+  }
+]
