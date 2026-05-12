@@ -13,30 +13,51 @@ import httpx
 from backend.app import extract_json_block, get_configured_provider
 
 KEYWORD_FILE = Path(__file__).with_name("flood.txt")
-SYSTEM_PROMPT = """
-You are a Hong Kong flood-monitoring extraction system.
+# SYSTEM_PROMPT = """
+# You are a Hong Kong flood-monitoring extraction system.
 
-Given one social media post, return exactly one JSON object with this schema:
-{
-  "flood_detected": true,
-  "districts": ["Wong Tai Sin"] or [],
-  "areas": ["Lung Cheung Road"] or [],
-  "times": ["evening"] or [],
-  "severity": "high" | "medium" | "low" | null,
-  "hazards": ["road flooding", "traffic disruption"] or [],
-  "confidence": 0.0
-}
+# Given one social media post, return exactly one JSON object with this schema:
+# {
+#   "flood_detected": true,
+#   "districts": ["Wong Tai Sin"] or [],
+#   "areas": ["Lung Cheung Road"] or [],
+#   "times": ["evening"] or [],
+#   "severity": "high" | "medium" | "low" | null,
+#   "hazards": ["road flooding", "traffic disruption"] or [],
+#   "confidence": 0.0
+# }
 
-Rules:
-- Return valid JSON only.
-- `flood_detected` must be true only when the post plausibly reports flooding, severe rainfall impact, inundation, drainage overflow, waterlogging, or related public-safety effects.
-- Use only Hong Kong districts in `districts`. If none are clear, return [].
-- `areas` should contain smaller place names such as roads, stations, buildings, neighborhoods, or landmarks. If none are clear, return [].
-- `times` should contain textual time references from the post. If none are present, return [].
-- If the post is not actually about a flood event, set `flood_detected` to false and keep `districts`, `areas`, `times`, `hazards`, and `recommended_actions` as [].
-- Keep `summary` concise and factual.
-- `confidence` must be between 0 and 1.
-""".strip()
+# Rules:
+# - Return valid JSON only.
+# - `flood_detected` must be true only when the post plausibly reports flooding, severe rainfall impact, inundation, drainage overflow, waterlogging, or related public-safety effects.
+# - Leave `districts` as [] because district matching is handled deterministically in backend code.
+# - `areas` should contain smaller place names such as roads, stations, buildings, neighborhoods, or landmarks. If none are clear, return [].
+# - `times` should contain textual time references from the post. If none are present, return [].
+# - If the post is not actually about a flood event, set `flood_detected` to false and keep `districts`, `areas`, `times`, `hazards`, and `recommended_actions` as [].
+# - Keep `summary` concise and factual.
+# - `confidence` must be between 0 and 1.
+# """.strip()
+
+HONG_KONG_DISTRICTS = [
+    "Central and Western",
+    "Wan Chai",
+    "Eastern",
+    "Southern",
+    "Yau Tsim Mong",
+    "Sham Shui Po",
+    "Kowloon City",
+    "Wong Tai Sin",
+    "Kwun Tong",
+    "Kwai Tsing",
+    "Tsuen Wan",
+    "Tuen Mun",
+    "Yuen Long",
+    "North",
+    "Tai Po",
+    "Sha Tin",
+    "Sai Kung",
+    "Islands",
+]
 
 
 def load_keywords(path: Path = KEYWORD_FILE) -> list[str]:
@@ -48,6 +69,42 @@ def normalize_phrase(text: str) -> str:
     lowered = text.casefold()
     lowered = re.sub(r"[^a-z0-9\s]+", " ", lowered)
     return re.sub(r"\s+", " ", lowered).strip()
+
+
+def normalize_district_name(text: str) -> str:
+    normalized = normalize_phrase(text)
+    return re.sub(r"\bdistrict\b", "", normalized).strip()
+
+
+DISTRICT_LOOKUP = {
+    normalize_district_name(district): district for district in HONG_KONG_DISTRICTS
+}
+
+
+def find_district_matches(text: str) -> list[str]:
+    normalized_text = normalize_district_name(text)
+    matched: list[str] = []
+
+    for normalized_district, district in DISTRICT_LOOKUP.items():
+        pattern = rf"\b{re.escape(normalized_district)}\b"
+
+        if re.search(pattern, normalized_text):
+            matched.append(district)
+
+    return matched
+
+
+def extract_districts_from_post(post: dict[str, Any]) -> list[str]:
+    sources = [
+        str(post.get("post_content", "")),
+        str(post.get("profile_location", "")),
+    ]
+    matched: list[str] = []
+
+    for source in sources:
+        matched.extend(find_district_matches(source))
+
+    return list(dict.fromkeys(matched))
 
 
 def build_automaton(keywords: list[str]) -> ahocorasick.Automaton:
@@ -103,7 +160,6 @@ async def extract_post_details(post: dict[str, Any]) -> dict[str, Any]:
             "profile_location": post.get("profile_location"),
             "post_content": post.get("post_content"),
             "matched_keywords": post.get("matched_keywords", []),
-            "allowed_districts": HONG_KONG_DISTRICTS,
         },
         ensure_ascii=False,
     )
@@ -129,6 +185,14 @@ async def extract_post_details(post: dict[str, Any]) -> dict[str, Any]:
     body = response.json()
     content = body.get("choices", [{}])[0].get("message", {}).get("content", "")
     parsed = json.loads(extract_json_block(content))
+    llm_districts = parsed.get("districts", [])
+    for district in llm_districts:
+        if isinstance(district, str) and district.strip():
+            normalized = normalize_district_name(district)
+            if normalized not in DISTRICT_LOOKUP:
+                print(f"[Error] Unmatched district: {district}")
+
+    parsed["districts"] = extract_districts_from_post(post)
     return {
         "post_id": post.get("id"),
         "username": post.get("username"),

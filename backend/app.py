@@ -4,11 +4,18 @@ import os
 import re
 from typing import Any
 
-import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from endpoints import (
+    get_current_weather_data,
+    get_forecast_data,
+    get_rainfall_data,
+    get_warning_data,
+    get_weather_overview,
+)
 
 load_dotenv()
 
@@ -164,5 +171,52 @@ async def health() -> dict[str, Any]:
         "base_url": config["base_url"],
         "api_key_preview": mask_api_key(config["api_key"]),
     }
+
+
+def weather_error_payload(caught: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=502,
+        detail=f"Unable to fetch Hong Kong Observatory data: {caught}",
+    )
+
+
+@app.get("/api/weather/rainfall")
+async def weather_rainfall() -> dict[str, Any]:
+    try:
+        return get_rainfall_data()
+    except Exception as caught:
+        raise weather_error_payload(caught) from caught
+
+
+@app.get("/api/weather/warnings")
+async def weather_warnings() -> dict[str, Any]:
+    try:
+        return get_warning_data()
+    except Exception as caught:
+        raise weather_error_payload(caught) from caught
+
+
+@app.get("/api/weather/current")
+async def weather_current() -> dict[str, Any]:
+    try:
+        return get_current_weather_data()
+    except Exception as caught:
+        raise weather_error_payload(caught) from caught
+
+
+@app.get("/api/weather/forecast")
+async def weather_forecast() -> dict[str, Any]:
+    try:
+        return get_forecast_data()
+    except Exception as caught:
+        raise weather_error_payload(caught) from caught
+
+
+@app.get("/api/weather/overview")
+async def weather_overview() -> dict[str, Any]:
+    try:
+        return get_weather_overview()
+    except Exception as caught:
+        raise weather_error_payload(caught) from caught
 
 

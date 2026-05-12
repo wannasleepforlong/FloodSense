@@ -20,6 +20,7 @@ body,
 
 body {
   min-width: 320px;
+  overflow: hidden;
 }
 
 .leaflet-container {
@@ -73,4 +74,24 @@ body {
 
 .event-pin-low {
   background: #ca8a04;
+}
+
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(71, 85, 105, 0.35) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: rgba(71, 85, 105, 0.28);
+  background-clip: padding-box;
 }

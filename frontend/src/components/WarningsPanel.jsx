@@ -66,6 +66,11 @@ function normalizeWarnings(data) {
 
 export default function WarningsPanel({ data, error, loading }) {
   const activeWarnings = normalizeWarnings(data);
+  const latestIssued = activeWarnings
+    .map((warning) => warning.issueTime)
+    .filter(Boolean)
+    .sort()
+    .at(-1);
 
   return (
     <section className="flex min-h-[260px] flex-1 flex-col rounded-[28px] border border-slate-200 bg-white p-4 shadow-sm">
@@ -81,13 +86,16 @@ export default function WarningsPanel({ data, error, loading }) {
             Live warning signals for rainstorm, flood, landslip, and tropical cyclone risks.
           </p>
         </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+        <div
+          className={`rounded-2xl px-3 py-2 text-right text-xs font-semibold ${
             activeWarnings.length > 0 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"
           }`}
         >
-          {activeWarnings.length > 0 ? `${activeWarnings.length} active` : "No active alerts"}
-        </span>
+          <p>{activeWarnings.length > 0 ? `${activeWarnings.length} active` : "No active alerts"}</p>
+          <p className="mt-1 text-[11px] font-medium opacity-80">
+            Last updated: {formatTime(latestIssued)}
+          </p>
+        </div>
       </div>
 
       {loading ? <p className="mt-4 text-sm text-slate-400">Loading warning status...</p> : null}

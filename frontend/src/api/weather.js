@@ -20,3 +20,15 @@ export function fetchHourlyRainfall() {
 export function fetchActiveWarnings() {
   return fetchWeather("/api/weather/warnings", "Weather warnings request failed.");
 }
+
+export function fetchCurrentWeather() {
+  return fetchWeather("/api/weather/current", "Current weather request failed.");
+}
+
+export function fetchForecast() {
+  return fetchWeather("/api/weather/forecast", "Forecast request failed.");
+}
+
+export function fetchWeatherOverview() {
+  return fetchWeather("/api/weather/overview", "Weather overview request failed.");
+}

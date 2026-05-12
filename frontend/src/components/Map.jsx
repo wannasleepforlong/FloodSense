@@ -3,6 +3,7 @@ import L from "leaflet";
 import { GeoJSON, MapContainer, TileLayer, useMap } from "react-leaflet";
 import districts from "../data/hksar_18_district_boundary.json";
 import EventPin from "./EventPin";
+import { getFeatureDistrictName } from "../utils/districtMatching";
 
 const MAP_THEMES = {
   "2d": {
@@ -21,7 +22,7 @@ const MAP_THEMES = {
 };
 
 function getDistrictName(feature) {
-  return feature?.properties?.District ?? "Unknown area";
+  return getFeatureDistrictName(feature);
 }
 
 function styleDistrict(feature, viewMode) {
