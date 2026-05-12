@@ -2,22 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 
 const POST_PLAYBACK_MS = 1400;
 const MAX_VISIBLE_POSTS = 4;
-const FLOOD_TERMS = [
-  "flood",
-  "flooded",
-  "flooding",
-  "waterlogging",
-  "waterlogged",
-  "rain",
-  "drainage",
-  "overflow",
-  "submerged",
-];
-
-function isFloodRelevant(post) {
-  const content = post.post_content.toLowerCase();
-  return FLOOD_TERMS.some((term) => content.includes(term));
-}
 
 function formatFollowers(count) {
   if (count >= 1000) {
@@ -39,7 +23,6 @@ export default function LiveFeed({ batches }) {
           batchIndex,
           minuteOffset: batchIndex * 2,
           orderKey: `${batchIndex}-${postIndex}-${post.id}`,
-          floodRelevant: isFloodRelevant(post),
         })),
       ),
     [batches],
@@ -99,28 +82,19 @@ export default function LiveFeed({ batches }) {
 
       <div className="h-[22rem] overflow-hidden px-3 py-3">
         {visiblePosts.map((post) => (
-          <article
-            key={post.orderKey}
-            className={`mb-3 rounded-2xl border px-3 py-3 shadow-sm transition ${
-              post.floodRelevant
-                ? "border-sky-200 bg-sky-50/90"
-                : "border-slate-200 bg-white/90"
-            }`}
-          >
+           <article
+             key={post.orderKey}
+             className="mb-3 rounded-2xl border px-3 py-3 shadow-sm transition border-slate-200 bg-white/90"
+           >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-semibold text-slate-900">@{post.username}</p>
-                  {post.verified && (
-                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
-                      Verified
-                    </span>
-                  )}
-                  {post.floodRelevant && (
-                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700">
-                      Alert
-                    </span>
-                  )}
+                   {post.verified && (
+                     <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
+                       Verified
+                     </span>
+                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500">
                   {post.profile_location} | {formatFollowers(post.follower_count)} followers

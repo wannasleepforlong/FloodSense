@@ -13,6 +13,7 @@ const tabs = [
 export default function App() {
   const [tab, setTab] = useState("chat");
   const [eventPins, setEventPins] = useState([]);
+  const [mapView, setMapView] = useState("2d");
 
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,#e0f2fe_0%,#f8fafc_38%,#e2e8f0_100%)] text-slate-900">
@@ -28,7 +29,33 @@ export default function App() {
             </p>
           </div> */}
           <LiveFeed batches={extractionBatches} />
-          <Map eventPins={eventPins} />
+          <div className="absolute right-5 top-5 z-[550]">
+            <div className="flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/88 p-1 shadow-panel backdrop-blur">
+              {[
+                { id: "2d", label: "2D" },
+                { id: "3d", label: "3D" },
+              ].map((mode) => {
+                const active = mapView === mode.id;
+
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setMapView(mode.id)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.18em] transition ${
+                      active
+                        ? "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                    aria-pressed={active}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <Map eventPins={eventPins} viewMode={mapView} />
         </section>
 
         <aside className="flex w-full flex-col border-t border-slate-200/80 bg-white/75 backdrop-blur lg:w-[430px] lg:border-l lg:border-t-0">

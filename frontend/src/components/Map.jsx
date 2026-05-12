@@ -2,33 +2,45 @@ import { useEffect } from "react";
 import L from "leaflet";
 import { GeoJSON, MapContainer, TileLayer, useMap } from "react-leaflet";
 import districts from "../data/hksar_18_district_boundary.json";
-import { mockRisk } from "../data/mockRisk";
 import EventPin from "./EventPin";
+
+const MAP_THEMES = {
+  "2d": {
+    tileUrl: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  },
+  "3d": {
+    tileUrl:
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    labelTileUrl:
+      "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+    attribution:
+      "Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+  },
+};
 
 function getDistrictName(feature) {
   return feature?.properties?.District ?? "Unknown area";
 }
 
-function styleDistrict(feature) {
-  const name = getDistrictName(feature);
-  const risk = mockRisk[name];
+function styleDistrict(feature, viewMode) {
+  const is3d = viewMode === "3d";
 
   return {
-    fillColor: risk?.color ?? "#94a3b8",
-    fillOpacity: risk ? 0.55 : 0.16,
-    color: "#0f172a",
-    weight: 1.15,
+    fillColor: "#94a3b8",
+    fillOpacity: is3d ? 0.08 : 0.16,
+    color: is3d ? "#e2e8f0" : "#0f172a",
+    weight: is3d ? 1.4 : 1.15,
   };
 }
 
 function onEachDistrict(feature, layer) {
   const name = getDistrictName(feature);
-  const risk = mockRisk[name];
 
   layer.bindPopup(`
     <div style="font-family: DM Sans, sans-serif; min-width: 140px;">
-      <strong>${name}</strong><br/>
-      Risk: ${risk?.level ?? "none"}
+      <strong>${name}</strong>
     </div>
   `);
 }
@@ -49,20 +61,33 @@ function FitDistrictBounds() {
   return null;
 }
 
-export default function Map({ eventPins = [] }) {
+export default function Map({ eventPins = [], viewMode = "2d" }) {
+  const theme = MAP_THEMES[viewMode] ?? MAP_THEMES["2d"];
+
   return (
     <MapContainer
       center={[22.35, 114.15]}
       zoom={11}
       scrollWheelZoom
-      className="h-full w-full"
+      className={`h-full w-full ${viewMode === "3d" ? "map-view-3d" : "map-view-2d"}`}
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution={theme.attribution}
+        url={theme.tileUrl}
       />
+      {theme.labelTileUrl ? (
+        <TileLayer
+          attribution={theme.attribution}
+          url={theme.labelTileUrl}
+          pane="overlayPane"
+        />
+      ) : null}
       <FitDistrictBounds />
-      <GeoJSON data={districts} style={styleDistrict} onEachFeature={onEachDistrict} />
+      <GeoJSON
+        data={districts}
+        style={(feature) => styleDistrict(feature, viewMode)}
+        onEachFeature={onEachDistrict}
+      />
       {eventPins.map((pin, index) => (
         <EventPin key={`${pin.location}-${index}`} pin={pin} />
       ))}
