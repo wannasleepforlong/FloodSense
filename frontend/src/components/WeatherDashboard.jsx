@@ -1,14 +1,48 @@
-import { useEffect, useMemo, useState } from "react";
-import { fetchWeatherOverview } from "../api/weather";
+import { useMemo, useState } from "react";
 import districts from "../data/hksar_18_district_boundary.json";
-import { normalizeRainfallResponse } from "../data/rainfallStations";
-import RainfallPanel from "./RainfallPanel";
-import WarningsPanel from "./WarningsPanel";
+import { normalizeRainfallResponse, rainfallStationCoords, toNumber } from "../data/rainfallStations";
 import {
   featureContainsCoords,
   getFeatureDistrictName,
   normalizeDistrictName,
 } from "../utils/districtMatching";
+
+const TAB_OPTIONS = [
+  { id: "rainfall", label: "Rainfall" },
+  { id: "temperature", label: "Temperature" },
+  { id: "alerts", label: "Alerts" },
+];
+
+const WARNING_META = {
+  WFIREY: { label: "Fire Danger Yellow", tone: "amber" },
+  WFIRER: { label: "Fire Danger Red", tone: "red" },
+  WFNTSA: { label: "New Territories North", tone: "amber" },
+  WRAINA: { label: "Amber Rainstorm", tone: "amber" },
+  WRAINR: { label: "Red Rainstorm", tone: "red" },
+  WRAINB: { label: "Black Rainstorm", tone: "violet" },
+  WFLOOD: { label: "Flood Warning", tone: "red" },
+  WL: { label: "Landslip Warning", tone: "orange" },
+  TC1: { label: "Typhoon Signal No. 1", tone: "sky" },
+  TC3: { label: "Typhoon Signal No. 3", tone: "sky" },
+  TC8NE: { label: "Typhoon Signal No. 8 NE", tone: "fuchsia" },
+  TC8NW: { label: "Typhoon Signal No. 8 NW", tone: "fuchsia" },
+  TC8SE: { label: "Typhoon Signal No. 8 SE", tone: "fuchsia" },
+  TC8SW: { label: "Typhoon Signal No. 8 SW", tone: "fuchsia" },
+  TC9: { label: "Typhoon Signal No. 9", tone: "rose" },
+  TC10: { label: "Typhoon Signal No. 10", tone: "rose" },
+  WTMW: { label: "Tsunami Warning", tone: "red" },
+};
+
+const TONE_CLASSES = {
+  amber: "border-amber-200 bg-amber-50 text-amber-800",
+  red: "border-red-200 bg-red-50 text-red-800",
+  orange: "border-orange-200 bg-orange-50 text-orange-800",
+  violet: "border-violet-200 bg-violet-50 text-violet-800",
+  sky: "border-sky-200 bg-sky-50 text-sky-800",
+  fuchsia: "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800",
+  rose: "border-rose-200 bg-rose-50 text-rose-800",
+  slate: "border-slate-200 bg-slate-50 text-slate-700",
+};
 
 function formatTime(value) {
   if (!value) {
@@ -28,373 +62,265 @@ function formatTime(value) {
   });
 }
 
-function toNumber(value) {
-  if (value === null || value === undefined || value === "" || value === "M") {
-    return null;
-  }
-
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+function buildDistrictOptions() {
+  return (districts.features ?? [])
+    .map((feature) => {
+      const name = getFeatureDistrictName(feature);
+      return {
+        key: normalizeDistrictName(name),
+        name,
+        feature,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function getMetricValue(block) {
-  const first = block?.data?.[0];
-  if (!first) {
-    return null;
-  }
-
-  return `${first.value}${first.unit ?? ""}`;
+function normalizeWarnings(data) {
+  return Object.entries(data ?? {})
+    .filter(([, entry]) => entry && typeof entry === "object")
+    .map(([code, entry]) => {
+      const meta = WARNING_META[code] ?? {};
+      return {
+        code,
+        name: entry.name || meta.label || code,
+        actionCode: entry.actionCode || "ISSUE",
+        issueTime: entry.issueTime || entry.updateTime || "",
+        expireTime: entry.expireTime || "",
+        tone: meta.tone || "slate",
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function getTemperatureExtremes(temperatureBlock) {
-  const values = (temperatureBlock?.data ?? [])
-    .map((entry) => ({
-      place: entry.place,
-      value: toNumber(entry.value),
-    }))
-    .filter((entry) => entry.value !== null)
+function getSelectedDistrictBundle(options, selectedDistrict) {
+  return (
+    options.find((option) => option.key === selectedDistrict) ??
+    options[0] ?? { key: "", name: "Unknown district", feature: null }
+  );
+}
+
+function getDistrictStations(rainfall, districtFeature) {
+  const normalized = normalizeRainfallResponse(rainfall);
+
+  return normalized.stations.filter(
+    (station) => station.coords && station.value !== null && featureContainsCoords(districtFeature, station.coords),
+  );
+}
+
+function getDistrictTemperatures(current, districtFeature) {
+  return (current?.temperature?.data ?? [])
+    .map((entry) => {
+      const coords = rainfallStationCoords[entry.place] ?? null;
+      const value = toNumber(entry.value);
+      return {
+        place: entry.place,
+        value,
+        unit: entry.unit ?? "\u00B0C",
+        coords,
+      };
+    })
+    .filter(
+      (entry) => entry.coords && entry.value !== null && featureContainsCoords(districtFeature, entry.coords),
+    )
     .sort((a, b) => b.value - a.value);
+}
+
+function getDistrictAlerts(warnings, districtName, districtStations, districtTemperatures) {
+  const activeWarnings = normalizeWarnings(warnings);
+  const districtLabel = districtName.toLowerCase();
+  const directMatches = activeWarnings.filter((warning) => warning.name.toLowerCase().includes(districtLabel));
+
+  const inferred = [];
+  const peakRainfall = districtStations[0]?.value ?? 0;
+  if (peakRainfall >= 50) {
+    inferred.push({
+      code: "LOCAL-RAIN",
+      name: "Heavy local rainfall detected",
+      actionCode: "MONITOR",
+      issueTime: "",
+      expireTime: "",
+      tone: "red",
+    });
+  } else if (peakRainfall >= 30) {
+    inferred.push({
+      code: "LOCAL-RAIN",
+      name: "Elevated local rainfall detected",
+      actionCode: "WATCH",
+      issueTime: "",
+      expireTime: "",
+      tone: "amber",
+    });
+  }
+
+  const hottest = districtTemperatures[0]?.value ?? null;
+  if (hottest !== null && hottest >= 33) {
+    inferred.push({
+      code: "LOCAL-HEAT",
+      name: "High temperature pocket in district",
+      actionCode: "WATCH",
+      issueTime: "",
+      expireTime: "",
+      tone: "orange",
+    });
+  }
 
   return {
-    hottest: values[0] ?? null,
-    coolest: values[values.length - 1] ?? null,
+    directMatches,
+    activeWarnings,
+    districtItems: [...directMatches, ...inferred],
   };
 }
 
-function buildDistrictPulse(rainfallData) {
-  const normalized = normalizeRainfallResponse(rainfallData);
-  const features = districts.features ?? [];
-  const districtMap = new Map(
-    features.map((feature) => {
-      const name = getFeatureDistrictName(feature);
-      return [
-        normalizeDistrictName(name),
-        {
-          name,
-          total: 0,
-          peak: 0,
-          stations: 0,
-        },
-      ];
-    }),
-  );
-
-  normalized.stations.forEach((station) => {
-    if (!station.coords || station.value === null) {
-      return;
-    }
-
-    const feature = features.find((candidate) => featureContainsCoords(candidate, station.coords));
-    if (!feature) {
-      return;
-    }
-
-    const districtName = getFeatureDistrictName(feature);
-    const key = normalizeDistrictName(districtName);
-    const current = districtMap.get(key);
-
-    if (!current) {
-      return;
-    }
-
-    current.total += station.value;
-    current.peak = Math.max(current.peak, station.value);
-    current.stations += 1;
-  });
-
-  return Array.from(districtMap.entries())
-    .map(([key, value]) => ({
-      key,
-      ...value,
-      average: value.stations ? value.total / value.stations : 0,
-    }))
-    .filter((item) => item.stations > 0)
-    .sort((a, b) => b.peak - a.peak || b.average - a.average)
-    .slice(0, 6);
-}
-
-function chartBars(values, tone = "sky") {
-  const palette = {
-    sky: "from-sky-500 via-cyan-400 to-blue-300",
-    amber: "from-amber-500 via-orange-400 to-yellow-300",
-  };
-  const maxValue = Math.max(...values.map((value) => value.value), 1);
-
+function MetricCard({ label, value, caption, dark = false }) {
   return (
-    <div className="mt-4 flex h-28 items-end gap-2">
-      {values.map((value) => (
-        <div key={value.label} className="flex min-w-0 flex-1 flex-col items-center gap-2">
-          <div className="flex h-full w-full items-end">
-            <div
-              className={`w-full rounded-t-2xl bg-gradient-to-t ${palette[tone] ?? palette.sky} shadow-[0_16px_30px_rgba(14,116,144,0.18)]`}
-              style={{ height: `${Math.max((value.value / maxValue) * 100, value.value > 0 ? 12 : 0)}%` }}
-            />
-          </div>
-          <div className="text-center">
-            <p className="text-xs font-semibold text-slate-700">{value.value.toFixed(1)}</p>
-            <p className="text-[11px] uppercase tracking-[0.16em] text-slate-400">{value.label}</p>
-          </div>
-        </div>
-      ))}
+    <div className={`rounded-[24px] px-4 py-4 shadow-sm ${dark ? "bg-slate-950 text-white" : "bg-white/90 text-slate-900"}`}>
+      <p className={`text-xs uppercase tracking-[0.18em] ${dark ? "text-sky-200" : "text-slate-400"}`}>{label}</p>
+      <p className="mt-2 text-2xl font-semibold">{value}</p>
+      <p className={`mt-1 text-sm ${dark ? "text-sky-100" : "text-slate-500"}`}>{caption}</p>
     </div>
   );
 }
 
-function TimeBadge({ label, value, tone = "slate" }) {
-  const tones = {
-    slate: "bg-white/90 text-slate-700",
-    sky: "bg-sky-50 text-sky-700",
-    cyan: "bg-cyan-50 text-cyan-700",
-    amber: "bg-amber-50 text-amber-700",
-    violet: "bg-violet-50 text-violet-700",
-  };
+function DistrictSummary({ districtName, rainfall, current, warnings, districtStations, districtTemperatures }) {
+  const humidity = current?.humidity?.data?.[0];
+  const rainfallPeak = districtStations[0]?.value ?? null;
+  const avgDistrictTemp = districtTemperatures.length
+    ? (districtTemperatures.reduce((sum, item) => sum + item.value, 0) / districtTemperatures.length).toFixed(1)
+    : null;
+  const activeWarnings = normalizeWarnings(warnings);
 
   return (
-    <div className={`rounded-2xl px-3 py-2 text-right text-xs font-semibold shadow-sm ${tones[tone] ?? tones.slate}`}>
-      <p>{label}</p>
-      <p className="mt-1 text-[11px] font-medium opacity-80">{formatTime(value)}</p>
-    </div>
-  );
-}
-
-function OverviewPanel({ rainfall, current, warnings }) {
-  const normalizedRainfall = normalizeRainfallResponse(rainfall);
-  const peak = normalizedRainfall.topStations[0];
-  const warningCount = Object.keys(warnings ?? {}).length;
-  const humidity = getMetricValue(current?.humidity);
-  const pressure = getMetricValue(current?.pressure);
-
-  return (
-    <section className="overflow-hidden rounded-[32px] border border-sky-100 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.40),transparent_34%),linear-gradient(135deg,rgba(14,116,144,0.18),rgba(255,255,255,0.96)_42%,rgba(56,189,248,0.16))] p-5 shadow-[0_24px_60px_rgba(14,116,144,0.16)]">
+    <section className="overflow-hidden rounded-[32px] border border-sky-100 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.42),transparent_34%),linear-gradient(135deg,rgba(15,23,42,0.92),rgba(15,23,42,0.80)_30%,rgba(255,255,255,0.98)_30.5%,rgba(224,242,254,0.96))] p-5 shadow-[0_24px_60px_rgba(14,116,144,0.16)]">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sky-700">
-            Weather Command Deck
-          </p>
-          <h2 className="mt-2 font-display text-2xl font-semibold text-slate-950">
-            Live flood weather snapshot
-          </h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sky-700">District Console</p>
+          <h2 className="mt-2 font-display text-2xl font-semibold text-slate-950">{districtName}</h2>
           <p className="mt-2 max-w-md text-sm leading-6 text-slate-600">
-            Refreshed from the Hong Kong Observatory endpoints with rainfall intensity, alert status, and atmosphere signals.
+            Pick a district from the list or click directly on the map to inspect rainfall, temperature, and alert signals for the same area.
           </p>
         </div>
-        <TimeBadge label="Last observed" value={rainfall?.obsTime ?? current?.obsTime} tone="sky" />
+        <div className="rounded-2xl bg-white/86 px-4 py-3 text-right shadow-sm">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Live sync</p>
+          <p className="mt-1 text-sm font-semibold text-slate-900">Map and panel linked</p>
+          <p className="mt-1 text-[11px] text-slate-500">{formatTime(rainfall?.obsTime ?? current?.obsTime)}</p>
+        </div>
       </div>
 
       <div className="mt-5 grid gap-3 md:grid-cols-4">
-        <div className="rounded-[24px] bg-slate-950 px-4 py-4 text-white shadow-lg">
-          <p className="text-xs uppercase tracking-[0.18em] text-sky-200">Peak station</p>
-          <p className="mt-2 text-xl font-semibold">{peak?.name ?? "Unavailable"}</p>
-          <p className="mt-1 text-sm text-sky-100">{peak ? `${peak.value} mm in the last hour` : "No rainfall feed"}</p>
-        </div>
-        <div className="rounded-[24px] bg-white/90 px-4 py-4 shadow-sm">
-          <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Active warnings</p>
-          <p className="mt-2 text-3xl font-semibold text-slate-900">{warningCount}</p>
-          <p className="mt-1 text-sm text-slate-500">Official HKO alert signals</p>
-        </div>
-        <div className="rounded-[24px] bg-white/90 px-4 py-4 shadow-sm">
-          <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Humidity</p>
-          <p className="mt-2 text-3xl font-semibold text-slate-900">{humidity ?? "N/A"}</p>
-          <p className="mt-1 text-sm text-slate-500">Surface moisture right now</p>
-        </div>
-        <div className="rounded-[24px] bg-white/90 px-4 py-4 shadow-sm">
-          <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Pressure</p>
-          <p className="mt-2 text-3xl font-semibold text-slate-900">{pressure ?? "N/A"}</p>
-          <p className="mt-1 text-sm text-slate-500">Atmospheric pressure reading</p>
-        </div>
+        <MetricCard
+          label="Peak Rainfall"
+          value={rainfallPeak !== null ? `${rainfallPeak.toFixed(1)} mm` : "N/A"}
+          caption={districtStations[0]?.name ?? "No mapped district station"}
+          dark
+        />
+        <MetricCard
+          label="Temperature"
+          value={avgDistrictTemp !== null ? `${avgDistrictTemp}\u00B0C` : "N/A"}
+          caption={districtTemperatures.length ? `${districtTemperatures.length} mapped stations` : "No local temperature station"}
+        />
+        <MetricCard
+          label="Humidity"
+          value={humidity?.value ? `${humidity.value}${humidity.unit ?? ""}` : "N/A"}
+          caption="Territory observation"
+        />
+        <MetricCard
+          label="Active Alerts"
+          value={`${activeWarnings.length}`}
+          caption="Official HKO warning signals"
+        />
       </div>
     </section>
   );
 }
 
-function DistrictPulsePanel({ rainfall }) {
-  const districtPulse = useMemo(() => buildDistrictPulse(rainfall), [rainfall]);
-  const maxPeak = districtPulse[0]?.peak ?? 1;
-
+function PanelTabs({ activeTab, onChange }) {
   return (
-    <section className="rounded-[30px] border border-cyan-100 bg-[linear-gradient(180deg,rgba(236,254,255,0.96),rgba(255,255,255,0.96))] p-4 shadow-sm">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-700">
-            District Pulse
-          </p>
-          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">
-            Hottest rainfall clusters
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">
-            Peak district intensity ranked from mapped rainfall stations across Hong Kong.
-          </p>
-        </div>
-        <TimeBadge label="Last observed" value={rainfall?.obsTime ?? rainfall?.weatherUpdateTime} tone="cyan" />
-      </div>
-
-      {districtPulse.length === 0 ? (
-        <div className="mt-4 rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">
-          No district pulse is available until mapped rainfall stations are returned.
-        </div>
-      ) : (
-        <div className="mt-4 space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-3xl bg-slate-950 px-4 py-4 text-white">
-              <p className="text-xs uppercase tracking-[0.18em] text-cyan-200">Top district</p>
-              <p className="mt-2 text-lg font-semibold">{districtPulse[0]?.name ?? "Unavailable"}</p>
-            </div>
-            <div className="rounded-3xl bg-white px-4 py-4 shadow-sm">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Peak intensity</p>
-              <p className="mt-2 text-2xl font-semibold text-slate-900">
-                {districtPulse[0] ? `${districtPulse[0].peak.toFixed(1)} mm` : "N/A"}
-              </p>
-            </div>
-            <div className="rounded-3xl bg-white px-4 py-4 shadow-sm">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Districts tracked</p>
-              <p className="mt-2 text-2xl font-semibold text-slate-900">{districtPulse.length}</p>
-            </div>
-          </div>
-
-          {chartBars(
-            districtPulse.slice(0, 5).map((item) => ({
-              label: item.name.split(" ")[0],
-              value: item.peak,
-            })),
-          )}
-
-          <div className="space-y-3">
-            {districtPulse.map((item) => (
-              <article key={item.key} className="rounded-3xl bg-slate-50 px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">{item.name}</p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {item.stations} station{item.stations > 1 ? "s" : ""} mapped
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-semibold text-slate-900">{item.peak.toFixed(1)} mm</p>
-                    <p className="text-xs text-slate-500">peak hour</p>
-                  </div>
-                </div>
-                <div className="mt-3 h-3 rounded-full bg-white">
-                  <div
-                    className="h-3 rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-300"
-                    style={{ width: `${Math.max((item.peak / maxPeak) * 100, 8)}%` }}
-                  />
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
+    <div className="flex flex-wrap gap-2">
+      {TAB_OPTIONS.map((tab) => {
+        const active = tab.id === activeTab;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => onChange(tab.id)}
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${active
+                ? "bg-slate-950 text-white shadow-lg"
+                : "bg-white text-slate-600 shadow-sm hover:bg-slate-100 hover:text-slate-900"
+              }`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
-function CurrentConditionsPanel({ current }) {
-  const { hottest, coolest } = getTemperatureExtremes(current?.temperature);
-  const warningMessages = current?.warningMessage ?? [];
-  const bars = (current?.temperature?.data ?? [])
-    .map((entry) => ({
-      label: entry.place?.slice(0, 5) ?? "N/A",
-      value: toNumber(entry.value) ?? 0,
-    }))
-    .filter((entry) => entry.value > 0)
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 5);
+function RainfallDistrictPanel({ districtName, stations, observedAt }) {
+  const peak = stations[0]?.value ?? 0;
 
   return (
-    <section className="rounded-[30px] border border-amber-100 bg-[linear-gradient(180deg,rgba(255,251,235,0.95),rgba(255,255,255,0.98))] p-4 shadow-sm">
+    <section className="rounded-[30px] border border-cyan-100 bg-[linear-gradient(180deg,rgba(236,254,255,0.98),rgba(255,255,255,0.98))] p-4 shadow-sm">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-            Current Conditions
-          </p>
-          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">
-            Atmosphere and temperature
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">
-            A quick read on citywide temperature spread, humidity, and any active message text from the feed.
-          </p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-700">Rainfall</p>
+          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">{districtName} stations</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">Mapped rainfall observations inside the selected district for the past hour.</p>
         </div>
-        <TimeBadge label="Last observed" value={current?.obsTime} tone="amber" />
+        <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-700">
+          {formatTime(observedAt)}
+        </span>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-3xl bg-slate-950 px-4 py-4 text-white">
-          <p className="text-xs uppercase tracking-[0.18em] text-amber-200">Hottest</p>
-          <p className="mt-2 text-xl font-semibold">{hottest?.place ?? "Unavailable"}</p>
-          <p className="mt-1 text-sm text-amber-100">
-            {hottest ? `${hottest.value.toFixed(1)}\u00B0C` : "No temperature data"}
-          </p>
-        </div>
-        <div className="rounded-3xl bg-slate-50 px-4 py-4">
-          <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Coolest</p>
-          <p className="mt-2 text-xl font-semibold text-slate-900">{coolest?.place ?? "Unavailable"}</p>
-          <p className="mt-1 text-sm text-slate-500">
-            {coolest ? `${coolest.value.toFixed(1)}\u00B0C` : "No temperature data"}
-          </p>
-        </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <MetricCard
+          label="Stations"
+          value={`${stations.length}`}
+          caption="Mapped to district"
+          dark
+        />
+        <MetricCard
+          label="Peak"
+          value={peak ? `${peak.toFixed(1)} mm` : "0 mm"}
+          caption={stations[0]?.name ?? "No district rainfall station"}
+        />
+        <MetricCard
+          label="Average"
+          value={
+            stations.length
+              ? `${(stations.reduce((sum, station) => sum + station.value, 0) / stations.length).toFixed(1)} mm`
+              : "0 mm"
+          }
+          caption="Across district stations"
+        />
       </div>
-
-      {bars.length > 0 ? chartBars(bars, "amber") : null}
-
-      <div className="mt-4 space-y-2">
-        {warningMessages.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">
-            No free-text warning messages are included in the current weather feed.
-          </div>
-        ) : (
-          warningMessages.slice(0, 3).map((message, index) => (
-            <div key={`${message}-${index}`} className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900">
-              {message}
-            </div>
-          ))
-        )}
-      </div>
-    </section>
-  );
-}
-
-function ForecastPanel({ forecast }) {
-  const sections = [
-    { label: "Period", value: forecast?.forecastPeriod },
-    { label: "Forecast", value: forecast?.forecastDesc },
-    { label: "Outlook", value: forecast?.outlook },
-  ].filter((item) => item.value);
-
-  return (
-    <section className="rounded-[30px] border border-violet-100 bg-[linear-gradient(180deg,rgba(245,243,255,0.95),rgba(255,255,255,0.98))] p-4 shadow-sm">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-700">
-            Local Forecast
-          </p>
-          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">
-            Short-range weather brief
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">
-            Narrative forecast sections pulled directly from the HKO local forecast endpoint.
-          </p>
-        </div>
-        <TimeBadge label="Last updated" value={forecast?.updateTime} tone="violet" />
-      </div>
-
-      {forecast?.generalSituation ? (
-        <div className="mt-4 rounded-[24px] bg-[linear-gradient(135deg,rgba(124,58,237,0.10),rgba(255,255,255,0.96))] px-4 py-4 text-sm leading-6 text-slate-700">
-          {forecast.generalSituation}
-        </div>
-      ) : null}
 
       <div className="mt-4 space-y-3">
-        {sections.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">
-            Forecast text is not available right now.
+        {stations.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-4 text-sm text-slate-500">
+            No mapped rainfall stations are available inside this district right now.
           </div>
         ) : (
-          sections.map((section) => (
-            <article key={section.label} className="rounded-3xl bg-slate-50 px-4 py-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                {section.label}
-              </p>
-              <p className="mt-2 text-sm leading-6 text-slate-700">{section.value}</p>
+          stations.map((station) => (
+            <article key={station.id} className="rounded-3xl bg-white px-4 py-3 shadow-sm">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">{station.name}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {station.temperature !== null ? `${station.temperature}\u00B0C nearby temperature` : "Rainfall station"}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-base font-semibold text-slate-900">{station.displayValue} mm</p>
+                  <p className="text-xs text-slate-500">past hour</p>
+                </div>
+              </div>
+              <div className="mt-3 h-3 rounded-full bg-slate-100">
+                <div
+                  className="h-3 rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-300"
+                  style={{ width: `${Math.max((station.value / Math.max(peak, 1)) * 100, 8)}%` }}
+                />
+              </div>
             </article>
           ))
         )}
@@ -403,72 +329,203 @@ function ForecastPanel({ forecast }) {
   );
 }
 
-export default function WeatherDashboard() {
-  const [data, setData] = useState({
-    rainfall: null,
-    warnings: null,
-    current: null,
-    forecast: null,
-  });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+function TemperatureDistrictPanel({ districtName, temperatures, current }) {
+  const hottest = temperatures[0] ?? null;
+  const coolest = temperatures[temperatures.length - 1] ?? null;
 
-  useEffect(() => {
-    let active = true;
+  return (
+    <section className="rounded-[30px] border border-amber-100 bg-[linear-gradient(180deg,rgba(255,251,235,0.96),rgba(255,255,255,0.98))] p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">Temperature</p>
+          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">{districtName} temperature readout</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">Local station temperatures found within the selected district, plus current feed messages.</p>
+        </div>
+        <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+          {formatTime(current?.obsTime)}
+        </span>
+      </div>
 
-    async function load() {
-      setLoading(true);
-      setError("");
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <MetricCard
+          label="Hottest"
+          value={hottest ? `${hottest.value.toFixed(1)}\u00B0C` : "N/A"}
+          caption={hottest?.place ?? "No mapped district station"}
+          dark
+        />
+        <MetricCard
+          label="Coolest"
+          value={coolest ? `${coolest.value.toFixed(1)}\u00B0C` : "N/A"}
+          caption={coolest?.place ?? "No mapped district station"}
+        />
+      </div>
 
-      try {
-        const response = await fetchWeatherOverview();
-        if (!active) {
-          return;
-        }
+      <div className="mt-4 space-y-3">
+        {temperatures.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-4 text-sm text-slate-500">
+            No mapped temperature stations are currently available inside this district.
+          </div>
+        ) : (
+          temperatures.map((station) => (
+            <article key={station.place} className="rounded-3xl bg-white px-4 py-3 shadow-sm">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">{station.place}</p>
+                  <p className="mt-1 text-xs text-slate-500">District temperature station</p>
+                </div>
+                <p className="text-base font-semibold text-slate-900">{station.value.toFixed(1)}\u00B0C</p>
+              </div>
+            </article>
+          ))
+        )}
 
-        setData({
-          rainfall: response?.rainfall ?? null,
-          warnings: response?.warnings ?? null,
-          current: response?.current ?? null,
-          forecast: response?.forecast ?? null,
-        });
-      } catch (caught) {
-        if (!active) {
-          return;
-        }
+        {(current?.warningMessage ?? []).slice(0, 2).map((message, index) => (
+          <div key={`${message}-${index}`} className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900">
+            {message}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
-        setError(caught?.message || "Unable to load weather dashboard.");
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
+function AlertsDistrictPanel({ districtName, alerts, rainfallObservedAt }) {
+  return (
+    <section className="rounded-[30px] border border-rose-100 bg-[linear-gradient(180deg,rgba(255,241,242,0.92),rgba(255,255,255,0.98))] p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rose-700">Alerts</p>
+          <h2 className="mt-2 font-display text-xl font-semibold text-slate-950">{districtName} alert context</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">Official HKO warnings stay visible here, alongside district-level rain or heat triggers inferred from the selected area.</p>
+        </div>
+        <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+          {formatTime(rainfallObservedAt)}
+        </span>
+      </div>
 
-    load();
-    const timer = window.setInterval(load, 120000);
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <MetricCard
+          label="District Signals"
+          value={`${alerts.districtItems.length}`}
+          caption="Direct or inferred for this district"
+          dark
+        />
+        <MetricCard
+          label="Territory Alerts"
+          value={`${alerts.activeWarnings.length}`}
+          caption="All current official warnings"
+        />
+      </div>
 
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, []);
+      <div className="mt-4 space-y-3">
+        {alerts.districtItems.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800">
+            No district-specific alert trigger is detected right now. Official territory-wide warnings are still listed below.
+          </div>
+        ) : (
+          alerts.districtItems.map((warning) => (
+            <article
+              key={`${warning.code}-${warning.name}`}
+              className={`rounded-2xl border px-3 py-3 shadow-sm ${TONE_CLASSES[warning.tone] ?? TONE_CLASSES.slate}`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold">{warning.name}</p>
+                  <p className="mt-1 text-xs font-medium uppercase tracking-[0.16em] opacity-80">{warning.actionCode}</p>
+                </div>
+                <span className="rounded-full bg-white/85 px-2 py-1 text-[11px] font-bold tracking-[0.16em]">{warning.code}</span>
+              </div>
+              {warning.issueTime ? <p className="mt-2 text-xs">Issued {formatTime(warning.issueTime)}</p> : null}
+            </article>
+          ))
+        )}
+
+        <div className="rounded-3xl bg-white px-4 py-4 shadow-sm">
+          <p className="text-sm font-semibold text-slate-900">Official active warnings</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {alerts.activeWarnings.length === 0 ? (
+              <p className="text-sm text-slate-500">No active HKO warnings.</p>
+            ) : (
+              alerts.activeWarnings.map((warning) => (
+                <span
+                  key={warning.code}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold ${TONE_CLASSES[warning.tone] ?? TONE_CLASSES.slate}`}
+                >
+                  {warning.code} · {warning.name}
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function WeatherDashboard({
+  data,
+  loading,
+  error,
+  selectedDistrict,
+  onDistrictSelect,
+}) {
+  const [activeTab, setActiveTab] = useState("rainfall");
+
+  const districtOptions = useMemo(() => buildDistrictOptions(), []);
+  const selectedBundle = useMemo(
+    () => getSelectedDistrictBundle(districtOptions, selectedDistrict),
+    [districtOptions, selectedDistrict],
+  );
+  const districtStations = useMemo(
+    () => getDistrictStations(data?.rainfall, selectedBundle.feature),
+    [data?.rainfall, selectedBundle.feature],
+  );
+  const districtTemperatures = useMemo(
+    () => getDistrictTemperatures(data?.current, selectedBundle.feature),
+    [data?.current, selectedBundle.feature],
+  );
+  const districtAlerts = useMemo(
+    () =>
+      getDistrictAlerts(
+        data?.warnings,
+        selectedBundle.name,
+        districtStations,
+        districtTemperatures,
+      ),
+    [data?.warnings, selectedBundle.name, districtStations, districtTemperatures],
+  );
 
   return (
     <div className="flex h-full flex-col gap-4 bg-[linear-gradient(180deg,rgba(248,250,252,0.88),rgba(241,245,249,0.96))] p-4">
-      <div className="sticky top-0 z-10 -mx-4 -mt-4 border-b border-white/70 bg-white/78 px-4 py-4 backdrop-blur">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">
-              FloodSense Console
-            </p>
-            <h1 className="mt-1 font-display text-2xl font-semibold text-slate-950">
-              Weather intelligence panels
-            </h1>
+      <div className="sticky top-0 z-10 -mx-4 -mt-4 border-b border-white/70 bg-white/82 px-4 py-4 backdrop-blur">
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">FloodSense Console</p>
+              <h1 className="mt-1 font-display text-2xl font-semibold text-slate-950">District weather panels</h1>
+            </div>
+            <div className="rounded-2xl bg-slate-950 px-4 py-3 text-right text-white shadow-lg">
+              <p className="text-[11px] uppercase tracking-[0.18em] text-slate-300">Refresh cadence</p>
+              <p className="mt-1 text-sm font-semibold">Every 5 minutes</p>
+            </div>
           </div>
-          <div className="rounded-2xl bg-slate-950 px-4 py-3 text-right text-white shadow-lg">
-            <p className="text-[11px] uppercase tracking-[0.18em] text-slate-300">Refresh cadence</p>
-            <p className="mt-1 text-sm font-semibold">Every 2 minutes</p>
+
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+            <label className="rounded-[24px] border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Selected district</p>
+              <select
+                value={selectedBundle.key}
+                onChange={(event) => onDistrictSelect(event.target.value)}
+                className="mt-2 w-full border-none bg-transparent p-0 text-base font-semibold text-slate-950 outline-none"
+              >
+                {districtOptions.map((option) => (
+                  <option key={option.key} value={option.key}>
+                    {option.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PanelTabs activeTab={activeTab} onChange={setActiveTab} />
           </div>
         </div>
       </div>
@@ -479,25 +536,44 @@ export default function WeatherDashboard() {
         </div>
       ) : null}
 
-      <OverviewPanel rainfall={data.rainfall} current={data.current} warnings={data.warnings} />
+      <DistrictSummary
+        districtName={selectedBundle.name}
+        rainfall={data?.rainfall}
+        current={data?.current}
+        warnings={data?.warnings}
+        districtStations={districtStations}
+        districtTemperatures={districtTemperatures}
+      />
 
       {loading ? (
         <div className="rounded-3xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500 shadow-sm">
-          Loading live weather dashboard...
+          Loading live district weather dashboard...
         </div>
-      ) : (
-        <div className="grid gap-4">
-          <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
-            <DistrictPulsePanel rainfall={data.rainfall} />
-            <RainfallPanel data={data.rainfall} loading={false} error="" />
-          </div>
-          <div className="grid gap-4 xl:grid-cols-2">
-            <WarningsPanel data={data.warnings} loading={false} error="" />
-            <CurrentConditionsPanel current={data.current} />
-          </div>
-          <ForecastPanel forecast={data.forecast} />
-        </div>
-      )}
+      ) : null}
+
+      {!loading && activeTab === "rainfall" ? (
+        <RainfallDistrictPanel
+          districtName={selectedBundle.name}
+          stations={districtStations}
+          observedAt={data?.rainfall?.obsTime ?? data?.rainfall?.weatherUpdateTime}
+        />
+      ) : null}
+
+      {!loading && activeTab === "temperature" ? (
+        <TemperatureDistrictPanel
+          districtName={selectedBundle.name}
+          temperatures={districtTemperatures}
+          current={data?.current}
+        />
+      ) : null}
+
+      {!loading && activeTab === "alerts" ? (
+        <AlertsDistrictPanel
+          districtName={selectedBundle.name}
+          alerts={districtAlerts}
+          rainfallObservedAt={data?.rainfall?.obsTime ?? data?.rainfall?.weatherUpdateTime}
+        />
+      ) : null}
     </div>
   );
 }

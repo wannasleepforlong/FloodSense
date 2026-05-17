@@ -2,8 +2,10 @@ import { useEffect } from "react";
 import L from "leaflet";
 import { GeoJSON, MapContainer, TileLayer, useMap } from "react-leaflet";
 import districts from "../data/hksar_18_district_boundary.json";
+import { normalizeRainfallResponse } from "../data/rainfallStations";
 import EventPin from "./EventPin";
-import { getFeatureDistrictName } from "../utils/districtMatching";
+import RainfallStationPin from "./RainfallStationPin";
+import { getFeatureDistrictName, normalizeDistrictName } from "../utils/districtMatching";
 
 const MAP_THEMES = {
   "2d": {
@@ -25,25 +27,35 @@ function getDistrictName(feature) {
   return getFeatureDistrictName(feature);
 }
 
-function styleDistrict(feature, viewMode) {
+function styleDistrict(feature, viewMode, selectedDistrict) {
   const is3d = viewMode === "3d";
+  const isSelected =
+    normalizeDistrictName(getDistrictName(feature)) === normalizeDistrictName(selectedDistrict);
 
   return {
-    fillColor: "#94a3b8",
-    fillOpacity: is3d ? 0.08 : 0.16,
-    color: is3d ? "#e2e8f0" : "#0f172a",
-    weight: is3d ? 1.4 : 1.15,
+    fillColor: isSelected ? "#0ea5e9" : "#94a3b8",
+    fillOpacity: isSelected ? (is3d ? 0.28 : 0.38) : is3d ? 0.08 : 0.16,
+    color: isSelected ? "#0369a1" : is3d ? "#e2e8f0" : "#0f172a",
+    weight: isSelected ? 2.4 : is3d ? 1.4 : 1.15,
   };
 }
 
-function onEachDistrict(feature, layer) {
+function onEachDistrict(feature, layer, onDistrictSelect) {
   const name = getDistrictName(feature);
+  const key = normalizeDistrictName(name);
 
   layer.bindPopup(`
     <div style="font-family: DM Sans, sans-serif; min-width: 140px;">
       <strong>${name}</strong>
     </div>
   `);
+
+  layer.on({
+    click: () => {
+      onDistrictSelect?.(key);
+      layer.openPopup();
+    },
+  });
 }
 
 function FitDistrictBounds() {
@@ -62,8 +74,17 @@ function FitDistrictBounds() {
   return null;
 }
 
-export default function Map({ eventPins = [], viewMode = "2d" }) {
+export default function Map({
+  eventPins = [],
+  rainfall,
+  selectedDistrict,
+  onDistrictSelect,
+  viewMode = "2d",
+}) {
   const theme = MAP_THEMES[viewMode] ?? MAP_THEMES["2d"];
+  const rainfallStations = normalizeRainfallResponse(rainfall).stations.filter(
+    (station) => station.coords && station.value !== null,
+  );
 
   return (
     <MapContainer
@@ -85,10 +106,14 @@ export default function Map({ eventPins = [], viewMode = "2d" }) {
       ) : null}
       <FitDistrictBounds />
       <GeoJSON
+        key={`${viewMode}-${selectedDistrict ?? "none"}`}
         data={districts}
-        style={(feature) => styleDistrict(feature, viewMode)}
-        onEachFeature={onEachDistrict}
+        style={(feature) => styleDistrict(feature, viewMode, selectedDistrict)}
+        onEachFeature={(feature, layer) => onEachDistrict(feature, layer, onDistrictSelect)}
       />
+      {rainfallStations.map((station) => (
+        <RainfallStationPin key={station.id} station={station} />
+      ))}
       {eventPins.map((pin, index) => (
         <EventPin key={`${pin.location}-${index}`} pin={pin} />
       ))}

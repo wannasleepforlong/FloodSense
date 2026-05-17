@@ -1,115 +1,129 @@
 import { useEffect, useMemo, useState } from "react";
+import { fetchForecast } from "../api/weather";
 
-const POST_PLAYBACK_MS = 1400;
-const MAX_VISIBLE_POSTS = 4;
-
-function formatFollowers(count) {
-  if (count >= 1000) {
-    return `${Math.round(count / 100) / 10}k`;
+function formatTime(value) {
+  if (!value) {
+    return "Unavailable";
   }
 
-  return `${count}`;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString("en-HK", {
+    hour: "2-digit",
+    minute: "2-digit",
+    day: "2-digit",
+    month: "short",
+  });
 }
 
-export default function LiveFeed({ batches }) {
-  const [visiblePosts, setVisiblePosts] = useState([]);
-  const [playbackComplete, setPlaybackComplete] = useState(false);
+function buildForecastSections(forecast) {
+  return [
+    { label: "General situation", value: forecast?.generalSituation },
+    { label: "Forecast period", value: forecast?.forecastPeriod },
+    { label: "Short-range weather brief", value: forecast?.forecastDesc },
+    { label: "Outlook", value: forecast?.outlook },
+  ].filter((section) => section.value);
+}
 
-  const timeline = useMemo(
-    () =>
-      batches.flatMap((batch, batchIndex) =>
-        batch.map((post, postIndex) => ({
-          ...post,
-          batchIndex,
-          minuteOffset: batchIndex * 2,
-          orderKey: `${batchIndex}-${postIndex}-${post.id}`,
-        })),
-      ),
-    [batches],
-  );
+export default function LiveFeed() {
+  const [forecast, setForecast] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    setVisiblePosts(timeline[0] ? [timeline[0]] : []);
-    setPlaybackComplete(timeline.length <= 1);
+    let active = true;
 
-    if (timeline.length <= 1) {
-      return undefined;
+    async function load() {
+      setError("");
+
+      try {
+        const response = await fetchForecast();
+        if (!active) {
+          return;
+        }
+
+        setForecast(response ?? null);
+      } catch (caught) {
+        if (!active) {
+          return;
+        }
+
+        setError(caught?.message || "Unable to load local forecast.");
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
     }
 
-    let nextPostIndex = 1;
-    const timer = window.setInterval(() => {
-      const nextPost = timeline[nextPostIndex];
+    load();
+    const timer = window.setInterval(load, 120000);
 
-      if (!nextPost) {
-        setPlaybackComplete(true);
-        window.clearInterval(timer);
-        return;
-      }
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
-      setVisiblePosts((current) => [nextPost, ...current].slice(0, MAX_VISIBLE_POSTS));
-      nextPostIndex += 1;
-
-      if (nextPostIndex >= timeline.length) {
-        setPlaybackComplete(true);
-        window.clearInterval(timer);
-      }
-    }, POST_PLAYBACK_MS);
-
-    return () => window.clearInterval(timer);
-  }, [timeline]);
+  const sections = useMemo(() => buildForecastSections(forecast), [forecast]);
 
   return (
-    <div className="absolute left-5 top-5 z-[500] w-[min(380px,calc(100%-2.5rem))] rounded-3xl border border-slate-200/80 bg-white/82 shadow-panel backdrop-blur">
-      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3">
+    <div className="absolute left-5 top-5 z-[500] w-[min(420px,calc(100%-2.5rem))] rounded-3xl border border-violet-200/80 bg-white/88 shadow-panel backdrop-blur">
+      <div className="flex items-start justify-between gap-4 border-b border-violet-100 px-4 py-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-700">
-            Live Social Feed
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-700">
+            Local Forecast
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Streaming extracted posts in time order from each 2-minute batch.
+            Scrollable short-range weather brief from the HKO forecast feed.
           </p>
         </div>
-        <span
-          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-            playbackComplete
-              ? "bg-slate-200 text-slate-700"
-              : "bg-emerald-100 text-emerald-700"
-          }`}
-        >
-          {playbackComplete ? "Complete" : "Live"}
-        </span>
+        <div className="rounded-2xl bg-violet-50 px-3 py-2 text-right text-xs font-semibold text-violet-700 shadow-sm">
+          <p>Updated</p>
+          <p className="mt-1 text-[11px] font-medium opacity-80">
+            {formatTime(forecast?.updateTime)}
+          </p>
+        </div>
       </div>
 
-      <div className="h-[22rem] overflow-hidden px-3 py-3">
-        {visiblePosts.map((post) => (
-           <article
-             key={post.orderKey}
-             className="mb-3 rounded-2xl border px-3 py-3 shadow-sm transition border-slate-200 bg-white/90"
-           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-slate-900">@{post.username}</p>
-                   {post.verified && (
-                     <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
-                       Verified
-                     </span>
-                   )}
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {post.profile_location} | {formatFollowers(post.follower_count)} followers
-                </p>
-              </div>
-              <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-600">
-                +{post.minuteOffset}m
-              </span>
-            </div>
+      <div className="max-h-[24rem] overflow-y-auto px-3 py-3">
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-500">
+            Loading local forecast...
+          </div>
+        ) : null}
 
-            <p className="mt-3 text-sm leading-6 text-slate-700">{post.post_content}</p>
-          </article>
-        ))}
+        {!loading && error ? (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-5 text-sm text-red-700">
+            {error}
+          </div>
+        ) : null}
+
+        {!loading && !error && sections.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500">
+            Forecast text is not available right now.
+          </div>
+        ) : null}
+
+        {!loading && !error && sections.length > 0 ? (
+          <div className="space-y-3">
+            {sections.map((section) => (
+              <article
+                key={section.label}
+                className="rounded-2xl border border-violet-100 bg-[linear-gradient(180deg,rgba(245,243,255,0.92),rgba(255,255,255,0.98))] px-4 py-4"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-violet-700">
+                  {section.label}
+                </p>
+                <p className="mt-2 text-sm leading-6 text-slate-700">{section.value}</p>
+              </article>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 }
-

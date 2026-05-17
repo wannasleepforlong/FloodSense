@@ -8,61 +8,58 @@ from pathlib import Path
 from typing import Any
 
 import ahocorasick
-import httpx
-
-from backend.app import extract_json_block, get_configured_provider
 
 KEYWORD_FILE = Path(__file__).with_name("flood.txt")
-# SYSTEM_PROMPT = """
-# You are a Hong Kong flood-monitoring extraction system.
 
-# Given one social media post, return exactly one JSON object with this schema:
-# {
-#   "flood_detected": true,
-#   "districts": ["Wong Tai Sin"] or [],
-#   "areas": ["Lung Cheung Road"] or [],
-#   "times": ["evening"] or [],
-#   "severity": "high" | "medium" | "low" | null,
-#   "hazards": ["road flooding", "traffic disruption"] or [],
-#   "confidence": 0.0
-# }
-
-# Rules:
-# - Return valid JSON only.
-# - `flood_detected` must be true only when the post plausibly reports flooding, severe rainfall impact, inundation, drainage overflow, waterlogging, or related public-safety effects.
-# - Leave `districts` as [] because district matching is handled deterministically in backend code.
-# - `areas` should contain smaller place names such as roads, stations, buildings, neighborhoods, or landmarks. If none are clear, return [].
-# - `times` should contain textual time references from the post. If none are present, return [].
-# - If the post is not actually about a flood event, set `flood_detected` to false and keep `districts`, `areas`, `times`, `hazards`, and `recommended_actions` as [].
-# - Keep `summary` concise and factual.
-# - `confidence` must be between 0 and 1.
-# """.strip()
-
-HONG_KONG_DISTRICTS = [
-    "Central and Western",
-    "Wan Chai",
-    "Eastern",
-    "Southern",
-    "Yau Tsim Mong",
-    "Sham Shui Po",
-    "Kowloon City",
-    "Wong Tai Sin",
-    "Kwun Tong",
-    "Kwai Tsing",
-    "Tsuen Wan",
-    "Tuen Mun",
-    "Yuen Long",
-    "North",
-    "Tai Po",
-    "Sha Tin",
-    "Sai Kung",
-    "Islands",
+DISTRICT_MATCHES = [
+    {
+        "name": "Central & Western",
+        "aliases": [
+            "Central & Western",
+            "Central and Western",
+            "Central & Western District",
+            "Central and Western District",
+            "Hong Kong Park",
+        ],
+    },
+    {
+        # GeoJSON: "Eastern"  |  HKO API: "Eastern District"
+        "name": "Eastern",
+        "aliases": ["Eastern", "Eastern District", "Shau Kei Wan", "Sai Wan Ho"],
+    },
+    {
+        # GeoJSON: "Southern"  |  HKO API: "Southern District"
+        "name": "Southern",
+        "aliases": ["Southern", "Southern District", "Wong Chuk Hang", "Stanley"],
+    },
+    {
+        # GeoJSON: "Islands"  |  HKO API: "Islands District"
+        "name": "Islands",
+        "aliases": [
+            "Islands", "Islands District", "Cheung Chau", "Chek Lap Kok", 
+            "Waglan Island", "Peng Chau", "Ngong Ping", "Hong Kong International Airport"
+        ],
+    },
+    {
+        # GeoJSON: "North"  |  HKO API: "North District"
+        "name": "North",
+        "aliases": ["North", "North District", "Ta Kwu Ling", "Sheung Shui", "Tai Lung"],
+    },
+    # --- Districts whose GeoJSON name already matches the HKO API place name ---
+    {"name": "Wan Chai",      "aliases": ["Wan Chai",      "Wan Chai District", "Happy Valley"]},
+    {"name": "Yau Tsim Mong", "aliases": ["Yau Tsim Mong", "Yau Tsim Mong District", "King's Park", "Hong Kong Observatory"]},
+    {"name": "Sham Shui Po",  "aliases": ["Sham Shui Po",  "Sham Shui Po District"]},
+    {"name": "Kowloon City",  "aliases": ["Kowloon City",  "Kowloon City District", "Kai Tak Runway Park"]},
+    {"name": "Wong Tai Sin",  "aliases": ["Wong Tai Sin",  "Wong Tai Sin District"]},
+    {"name": "Kwun Tong",     "aliases": ["Kwun Tong",     "Kwun Tong District"]},
+    {"name": "Kwai Tsing",    "aliases": ["Kwai Tsing",    "Kwai Tsing District", "Tsing Yi", "Cheung Ching"]},
+    {"name": "Tsuen Wan",     "aliases": ["Tsuen Wan",     "Tsuen Wan District", "Tsuen Wan Ho Koon", "Tsuen Wan Shing Mun Valley"]},
+    {"name": "Tuen Mun",      "aliases": ["Tuen Mun",      "Tuen Mun District"]},
+    {"name": "Yuen Long",     "aliases": ["Yuen Long",     "Yuen Long District", "Lau Fau Shan", "Shek Kong", "Yuen Long Park", "Wetland Park", "Shui Pin Wai"]},
+    {"name": "Tai Po",        "aliases": ["Tai Po",        "Tai Po District", "Tai Mei Tuk", "Tai Po Market"]},
+    {"name": "Sha Tin",       "aliases": ["Sha Tin",       "Sha Tin District"]},
+    {"name": "Sai Kung",      "aliases": ["Sai Kung",      "Sai Kung District", "Tseung Kwan O", "Pak Tam Chung", "Kau Sai Chau", "Clear Water Bay"]},
 ]
-
-
-def load_keywords(path: Path = KEYWORD_FILE) -> list[str]:
-    raw = path.read_text(encoding="utf-8")
-    return [normalize_phrase(part) for part in raw.split(",") if normalize_phrase(part)]
 
 
 def normalize_phrase(text: str) -> str:
@@ -76,35 +73,29 @@ def normalize_district_name(text: str) -> str:
     return re.sub(r"\bdistrict\b", "", normalized).strip()
 
 
-DISTRICT_LOOKUP = {
-    normalize_district_name(district): district for district in HONG_KONG_DISTRICTS
-}
+DISTRICT_LOOKUP = [
+    {
+        "name": entry["name"],
+        "aliases": sorted(
+            {
+                normalize_district_name(entry["name"]),
+                *(
+                    normalize_district_name(alias)
+                    for alias in entry.get("aliases", [])
+                    if normalize_district_name(alias)
+                ),
+            },
+            key=len,
+            reverse=True,
+        ),
+    }
+    for entry in DISTRICT_MATCHES
+]
 
 
-def find_district_matches(text: str) -> list[str]:
-    normalized_text = normalize_district_name(text)
-    matched: list[str] = []
-
-    for normalized_district, district in DISTRICT_LOOKUP.items():
-        pattern = rf"\b{re.escape(normalized_district)}\b"
-
-        if re.search(pattern, normalized_text):
-            matched.append(district)
-
-    return matched
-
-
-def extract_districts_from_post(post: dict[str, Any]) -> list[str]:
-    sources = [
-        str(post.get("post_content", "")),
-        str(post.get("profile_location", "")),
-    ]
-    matched: list[str] = []
-
-    for source in sources:
-        matched.extend(find_district_matches(source))
-
-    return list(dict.fromkeys(matched))
+def load_keywords(path: Path = KEYWORD_FILE) -> list[str]:
+    raw = path.read_text(encoding="utf-8")
+    return [normalize_phrase(part) for part in raw.split(",") if normalize_phrase(part)]
 
 
 def build_automaton(keywords: list[str]) -> ahocorasick.Automaton:
@@ -148,58 +139,45 @@ def filter_posts(posts: list[dict[str, Any]], automaton: ahocorasick.Automaton) 
     return matched_posts
 
 
-async def extract_post_details(post: dict[str, Any]) -> dict[str, Any]:
-    config = get_configured_provider()
-    api_key = config["api_key"]
-    if not api_key:
-        raise RuntimeError("No LLM API key is configured in backend/.env.")
+def best_district_match(text: str) -> str | None:
+    normalized_text = normalize_district_name(text)
+    if not normalized_text:
+        return None
 
-    user_content = json.dumps(
-        {
-            "username": post.get("username"),
-            "profile_location": post.get("profile_location"),
-            "post_content": post.get("post_content"),
-            "matched_keywords": post.get("matched_keywords", []),
-        },
-        ensure_ascii=False,
-    )
+    for district in DISTRICT_LOOKUP:
+        for alias in district["aliases"]:
+            pattern = rf"\b{re.escape(alias)}\b"
+            if re.search(pattern, normalized_text):
+                return str(district["name"])
+    return None
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(
-            f"{config['base_url'].rstrip('/')}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": config["model"],
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_content},
-                ],
-                "temperature": 0.1,
-            },
-        )
 
-    response.raise_for_status()
-    body = response.json()
-    content = body.get("choices", [{}])[0].get("message", {}).get("content", "")
-    parsed = json.loads(extract_json_block(content))
-    llm_districts = parsed.get("districts", [])
-    for district in llm_districts:
-        if isinstance(district, str) and district.strip():
-            normalized = normalize_district_name(district)
-            if normalized not in DISTRICT_LOOKUP:
-                print(f"[Error] Unmatched district: {district}")
+def extract_districts_from_post(post: dict[str, Any]) -> list[str]:
+    sources = [
+        str(post.get("post_content", "")),
+        str(post.get("profile_location", "")),
+    ]
 
-    parsed["districts"] = extract_districts_from_post(post)
+    for source in sources:
+        direct_match = best_district_match(source)
+        if direct_match:
+            return [direct_match]
+
+    return []
+
+
+def build_post_extraction(post: dict[str, Any]) -> dict[str, Any]:
+    matched_keywords = post.get("matched_keywords", [])
+    districts = extract_districts_from_post(post)
+
     return {
-        "post_id": post.get("id"),
-        "username": post.get("username"),
-        "profile_location": post.get("profile_location"),
-        "post_content": post.get("post_content"),
-        "matched_keywords": post.get("matched_keywords", []),
-        "extraction": parsed,
+        "flood_detected": bool(matched_keywords),
+        "districts": districts,
+        "areas": [],
+        "times": [],
+        "severity": None,
+        "hazards": matched_keywords,
+        "confidence": 1.0 if districts else 0.9,
     }
 
 
@@ -208,14 +186,22 @@ async def process_posts(posts: list[dict[str, Any]]) -> dict[str, Any]:
     automaton = build_automaton(keywords)
     matched_posts = filter_posts(posts, automaton)
 
-    extractions = []
-    for post in matched_posts:
-        extractions.append(await extract_post_details(post))
+    results = [
+        {
+            "post_id": post.get("id"),
+            "username": post.get("username"),
+            "profile_location": post.get("profile_location"),
+            "post_content": post.get("post_content"),
+            "matched_keywords": post.get("matched_keywords", []),
+            "extraction": build_post_extraction(post),
+        }
+        for post in matched_posts
+    ]
 
     return {
         "total_posts": len(posts),
         "matched_posts": len(matched_posts),
-        "results": extractions,
+        "results": results,
     }
 
 
@@ -228,7 +214,7 @@ def load_posts_from_path(path: Path) -> list[dict[str, Any]]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Filter likely flood tweets with Aho-Corasick and extract structured details with an LLM."
+        description="Filter likely flood posts and match them to a Hong Kong district."
     )
     parser.add_argument("input", type=Path, help="Path to a JSON file containing extracted posts.")
     parser.add_argument(
@@ -254,4 +240,3 @@ async def _main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(_main())
-
